@@ -26,6 +26,7 @@
             --text-muted: #94a3b8;
             --brand-primary: #0284c7;
             --brand-accent: #06b6d4;
+            --gold-accent: #d97706;
             --border-light: #e2e8f0;
             --shadow-subtle: 0 4px 14px 0 rgba(15, 23, 42, 0.05);
         }
@@ -117,7 +118,6 @@
             color: var(--text-secondary);
         }
 
-        /* Improved Drop Zone for seamless file imports */
         .drop-zone {
             background: #ffffff;
             border: 2px dashed var(--brand-primary);
@@ -181,7 +181,6 @@
             font-size: 0.85rem;
         }
 
-        /* Dashboard Metric Cards Refresh */
         .dashboard {
             display: grid;
             grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
@@ -217,7 +216,11 @@
             color: var(--text-primary);
         }
 
-        .longest-wave-card, .fastest-wave-card {
+        .longest-wave-card {
+            border-left: 4px solid var(--gold-accent);
+        }
+
+        .fastest-wave-card {
             border-left: 4px solid var(--brand-accent);
         }
 
@@ -270,6 +273,16 @@
             gap: 16px;
         }
 
+        .switch-container {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.9rem;
+            font-weight: 600;
+            color: var(--text-primary);
+            cursor: pointer;
+        }
+
         .action-btn {
             background: var(--brand-primary);
             color: #ffffff;
@@ -286,10 +299,19 @@
             background: #0369a1;
         }
 
+        .action-btn.replay-active {
+            background: var(--gold-accent);
+        }
+
         .button-stack {
             display: flex;
             gap: 8px;
             flex-wrap: wrap;
+        }
+
+        .map-wrapper {
+            position: relative;
+            width: 100%;
         }
 
         .map-container {
@@ -299,6 +321,27 @@
             border: 1px solid var(--border-light);
             overflow: hidden;
             box-shadow: var(--shadow-subtle);
+        }
+
+        .replay-hud {
+            position: absolute;
+            top: 12px;
+            right: 12px;
+            z-index: 800;
+            background: rgba(15, 23, 42, 0.88);
+            color: #f8fafc;
+            padding: 8px 14px;
+            border-radius: 10px;
+            font-size: 0.82rem;
+            font-weight: 700;
+            letter-spacing: 0.02em;
+            backdrop-filter: blur(6px);
+            display: none;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+        }
+
+        .replay-hud span {
+            color: #38bdf8;
         }
 
         .share-modal-overlay {
@@ -368,7 +411,7 @@
             <select id="savedSessions">
                 <option value="">-- No sessions saved --</option>
             </select>
-            <button id="loadSessionBtn" class="action-btn">Load Selected</button>
+            <button id="loadSessionBtn" class="action-btn" type="button">Load Selected</button>
         </div>
 
         <div id="dashboard" class="dashboard dashboard-hidden">
@@ -407,54 +450,32 @@
         <div class="controls-wrapper">
             <label class="switch-container">
                 <input type="checkbox" id="toggleWaveOnly">
-                <span class="slider"></span>
                 <span class="toggle-text">Only show wave runs</span>
             </label>
 
             <div class="button-stack">
-                <button id="lockHeadingBtn" class="action-btn">Auto-Detect Outbound/Inbound</button>
-                <button id="shareBtn" class="action-btn">Generate Session Badge</button>
+                <button id="replayBtn" class="action-btn" type="button">▶ Replay Track</button>
+                <button id="lockHeadingBtn" class="action-btn" type="button">Auto-Detect Outbound/Inbound</button>
+                <button id="shareBtn" class="action-btn" type="button">Generate Session Badge</button>
             </div>
         </div>
 
-        <div id="mapContainer" class="map-container"></div>
+        <div class="map-wrapper">
+            <div id="replayHud" class="replay-hud">Speed: <span id="replaySpeedVal">0.0 km/h</span></div>
+            <div id="mapContainer" class="map-container"></div>
+        </div>
     </main>
 
     <div id="shareModal" class="share-modal-overlay">
         <div class="share-modal-card">
-            <h3>Your Instagram Session Badge</h3>
+            <h3>Your Session Badge</h3>
             <p>Long-press or right-click the image below to save.</p>
             <div id="imageContainer" style="margin-bottom: 20px;"></div>
-            <button id="closeShareModal" class="action-btn">Close</button>
+            <button id="closeShareModal" class="action-btn" type="button">Close</button>
         </div>
     </div>
 
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    <script>
-        // Drag-and-Drop Handler initialization for seamless ingest
-        const dropZone = document.getElementById('dropZone');
-        const fileInput = document.getElementById('fileInput');
-
-        dropZone.addEventListener('click', () => fileInput.click());
-
-        dropZone.addEventListener('dragover', (e) => {
-            e.preventDefault();
-            dropZone.classList.add('drag-over');
-        });
-
-        dropZone.addEventListener('dragleave', () => {
-            dropZone.classList.remove('drag-over');
-        });
-
-        dropZone.addEventListener('drop', (e) => {
-            e.preventDefault();
-            dropZone.classList.remove('drag-over');
-            if (e.dataTransfer.files.length) {
-                fileInput.files = e.dataTransfer.files;
-                fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-            }
-        });
-    </script>
     <script src="app.js"></script>
 </body>
 </html>
