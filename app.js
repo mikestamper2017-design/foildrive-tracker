@@ -45,6 +45,54 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    // --- STORAGE COMPACTION & AUTO-TRIM ---
+    function compactSessionForStorage(data) {
+        return {
+            displayName: data.displayName,
+            dateStr: data.dateStr,
+            flightTime: data.flightTime,
+            motorTime: data.motorTime,
+            totalSessionTime: data.totalSessionTime,
+            maxSpeed: data.maxSpeed,
+            lats: (data.lats || []).map(v => Number(Number(v).toFixed(5))),
+            lons: (data.lons || []).map(v => Number(Number(v).toFixed(5))),
+            speeds: (data.speeds || []).map(v => Number(Number(v).toFixed(1))),
+            gear: data.gear || { location: '', drive: '', foil: '', wing: '' }
+        };
+    }
+
+    function saveSessionSafely(key, data) {
+        const serialized = JSON.stringify(compactSessionForStorage(data));
+        try {
+            localStorage.setItem(key, serialized);
+            return;
+        } catch (err) {
+            const isQuota = err && (
+                err.name === 'QuotaExceededError' ||
+                err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+                err.code === 22 ||
+                err.code === 1014
+            );
+            if (!isQuota) throw err;
+
+            const oldKeys = Object.keys(localStorage)
+                .filter(k => k.startsWith('Swellpath_') && k !== key)
+                .sort();
+
+            for (const oldKey of oldKeys) {
+                localStorage.removeItem(oldKey);
+                try {
+                    localStorage.setItem(key, serialized);
+                    return;
+                } catch (_) {
+                    // Continue removing oldest sessions until space frees up
+                }
+            }
+
+            throw new Error('Device browser storage is full even after clearing old sessions.');
+        }
+    }
+
     // --- INITIALIZATION ---
     populateSavedSessions();
     checkUrlForSharedSession();
@@ -75,7 +123,13 @@ document.addEventListener('DOMContentLoaded', () => {
                     wing: getEl('gearWing')?.value || ''
                 };
                 const activeKey = getEl('savedSessions')?.value;
-                if (activeKey) localStorage.setItem(activeKey, JSON.stringify(state.currentData));
+                if (activeKey) {
+                    try {
+                        saveSessionSafely(activeKey, state.currentData);
+                    } catch (err) {
+                        console.warn('Could not persist gear update:', err);
+                    }
+                }
             }
         });
     });
@@ -192,7 +246,7 @@ document.addEventListener('DOMContentLoaded', () => {
             };
 
             const key = `Swellpath_Shared_${Date.now()}`;
-            localStorage.setItem(key, JSON.stringify(reconstructed));
+            saveSessionSafely(key, reconstructed);
             populateSavedSessions();
             const sel = getEl('savedSessions');
             if (sel) sel.value = key;
@@ -342,7 +396,7 @@ document.addEventListener('DOMContentLoaded', () => {
         };
 
         const key = `Swellpath_${Date.now()}`;
-        localStorage.setItem(key, JSON.stringify(data));
+        saveSessionSafely(key, data);
         return key;
     }
 
