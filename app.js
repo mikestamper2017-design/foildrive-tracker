@@ -25,14 +25,34 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function getEl(id) { return document.getElementById(id); }
 
+    function showStatusError(msg) {
+        const banner = getEl('sharedBanner');
+        const textEl = getEl('sharedBannerText');
+        if (banner && textEl) {
+            banner.style.background = '#dc2626';
+            textEl.textContent = msg;
+            banner.style.display = 'flex';
+        } else {
+            alert(msg);
+        }
+    }
+
+    function clearStatusBanner() {
+        const banner = getEl('sharedBanner');
+        if (banner) {
+            banner.style.display = 'none';
+            banner.style.background = '';
+        }
+    }
+
     // --- INITIALIZATION ---
     populateSavedSessions();
     checkUrlForSharedSession();
 
     getEl('loadSessionBtn')?.addEventListener('click', () => {
-        const key = getEl('savedSessions').value;
+        const key = getEl('savedSessions')?.value;
         if (key) {
-            getEl('sharedBanner').style.display = 'none';
+            clearStatusBanner();
             loadSession(key);
         }
     });
@@ -54,15 +74,20 @@ document.addEventListener('DOMContentLoaded', () => {
                     foil: getEl('gearFoil')?.value || '',
                     wing: getEl('gearWing')?.value || ''
                 };
-                const activeKey = getEl('savedSessions').value;
+                const activeKey = getEl('savedSessions')?.value;
                 if (activeKey) localStorage.setItem(activeKey, JSON.stringify(state.currentData));
             }
         });
     });
 
-    // --- INTERACTIVE SESSION LINK SHARING (OPTION 1) ---
+    // --- INTERACTIVE SESSION LINK SHARING ---
     getEl('copyLinkBtn')?.addEventListener('click', async () => {
         if (!state.currentData) return;
+        if (typeof LZString === 'undefined') {
+            showStatusError('Link compressor did not load. Check your connection and try again.');
+            return;
+        }
+
         const shareUrl = buildShareableUrl(state.currentData);
         const btn = getEl('copyLinkBtn');
 
@@ -70,7 +95,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (navigator.share && /iPhone|iPad|Android/i.test(navigator.userAgent)) {
                 await navigator.share({
                     title: `Swellpath Session • ${state.currentData.gear?.location || state.currentData.displayName}`,
-                    text: `Check out my hydrofoil session (${getEl('longestWave').textContent} longest wave, ${getEl('maxSpeed').textContent} max speed):`,
+                    text: `Check out my hydrofoil session (${getEl('longestWave')?.textContent} longest wave, ${getEl('maxSpeed')?.textContent} max speed):`,
                     url: shareUrl
                 });
             } else {
@@ -83,7 +108,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 }, 2500);
             }
         } catch (err) {
-            // Fallback clipboard copy if native share sheet is dismissed
             try {
                 await navigator.clipboard.writeText(shareUrl);
                 btn.textContent = '✓ Link Copied!';
@@ -99,7 +123,6 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     function buildShareableUrl(data) {
-        // Keep full resolution on wave points (>= 16.5 km/h), downsample cruising points by 4x
         const compactLats = [];
         const compactLons = [];
         const compactSpeeds = [];
@@ -139,6 +162,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function checkUrlForSharedSession() {
+        if (typeof LZString === 'undefined') return;
         const hash = window.location.hash;
         if (!hash || !hash.startsWith('#s=')) return;
 
@@ -170,18 +194,19 @@ document.addEventListener('DOMContentLoaded', () => {
             const key = `Swellpath_Shared_${Date.now()}`;
             localStorage.setItem(key, JSON.stringify(reconstructed));
             populateSavedSessions();
-            getEl('savedSessions').value = key;
+            const sel = getEl('savedSessions');
+            if (sel) sel.value = key;
             loadSession(key);
 
             const banner = getEl('sharedBanner');
             const bannerText = getEl('sharedBannerText');
             if (banner && bannerText) {
+                banner.style.background = '';
                 const locLabel = reconstructed.gear.location ? ` • ${reconstructed.gear.location}` : '';
                 bannerText.textContent = `Shared Session (${reconstructed.dateStr}${locLabel})`;
                 banner.style.display = 'flex';
             }
 
-            // Clean URL hash so refreshing doesn't duplicate the shared session
             history.replaceState(null, '', window.location.pathname + window.location.search);
         } catch (err) {
             console.error('Failed to decode shared session link:', err);
@@ -192,7 +217,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const dropZone = getEl('dropZone');
     const fileInput = getEl('fileInput');
 
-    dropZone?.addEventListener('click', () => fileInput.click());
+    dropZone?.addEventListener('click', () => fileInput?.click());
     dropZone?.addEventListener('dragover', (e) => {
         e.preventDefault();
         dropZone.classList.add('drag-over');
@@ -203,27 +228,42 @@ document.addEventListener('DOMContentLoaded', () => {
     dropZone?.addEventListener('drop', (e) => {
         e.preventDefault();
         dropZone.classList.remove('drag-over');
-        if (e.dataTransfer.files.length) handleFileUpload(e.dataTransfer.files[0]);
+        if (e.dataTransfer?.files?.length) handleFileUpload(e.dataTransfer.files[0]);
     });
     fileInput?.addEventListener('change', (e) => {
-        if (e.target.files.length) handleFileUpload(e.target.files[0]);
+        if (e.target?.files?.length) handleFileUpload(e.target.files[0]);
     });
 
     function handleFileUpload(file) {
+        if (!file) return;
         const reader = new FileReader();
+        reader.onerror = () => showStatusError('Could not read that file from device storage.');
         reader.onload = (ev) => {
-            getEl('sharedBanner').style.display = 'none';
-            const gear = {
-                location: getEl('locationInput')?.value || '',
-                drive: getEl('gearFoilDrive')?.value || '',
-                foil: getEl('gearFoil')?.value || '',
-                wing: getEl('gearWing')?.value || ''
-            };
-            const key = parseGPX(ev.target.result, file.name, gear);
-            if (key) {
+            try {
+                clearStatusBanner();
+
+                const gear = {
+                    location: getEl('locationInput')?.value || '',
+                    drive: getEl('gearFoilDrive')?.value || '',
+                    foil: getEl('gearFoil')?.value || '',
+                    wing: getEl('gearWing')?.value || ''
+                };
+
+                const key = parseGPX(ev.target.result, file.name, gear);
+                if (!key) {
+                    showStatusError(`No GPS trackpoints found in "${file.name}".`);
+                    return;
+                }
+
                 populateSavedSessions();
-                getEl('savedSessions').value = key;
+                const sel = getEl('savedSessions');
+                if (sel) sel.value = key;
                 loadSession(key);
+            } catch (err) {
+                console.error('File parse error:', err);
+                showStatusError(`Error reading "${file.name}": ${err.message}`);
+            } finally {
+                if (fileInput) fileInput.value = '';
             }
         };
         reader.readAsText(file);
@@ -233,52 +273,67 @@ document.addEventListener('DOMContentLoaded', () => {
     function parseGPX(xmlString, fileName, gear) {
         const parser = new DOMParser();
         const xmlDoc = parser.parseFromString(xmlString, 'text/xml');
+        if (xmlDoc.getElementsByTagName('parsererror').length > 0) {
+            throw new Error('Invalid XML format in file.');
+        }
+
         let lats = [], lons = [], times = [], rawSpeeds = [], calibratedSpeeds = [];
-        let nodes = xmlDoc.getElementsByTagName('trkpt').length > 0
-            ? xmlDoc.getElementsByTagName('trkpt')
-            : xmlDoc.getElementsByTagName('Trackpoint');
+
+        let nodes = xmlDoc.getElementsByTagName('trkpt');
+        if (!nodes.length) nodes = xmlDoc.getElementsByTagName('Trackpoint');
+        if (!nodes.length) nodes = xmlDoc.getElementsByTagName('rtept');
 
         for (let i = 0; i < nodes.length; i++) {
-            let lat = nodes[i].getAttribute('lat') || nodes[i].getElementsByTagName('LatitudeDegrees')[0]?.textContent;
-            let lon = nodes[i].getAttribute('lon') || nodes[i].getElementsByTagName('LongitudeDegrees')[0]?.textContent;
-            if (lat && lon) {
-                lats.push(parseFloat(lat));
-                lons.push(parseFloat(lon));
-                let t = nodes[i].getElementsByTagName('time')[0] || nodes[i].getElementsByTagName('Time')[0];
-                times.push(t ? new Date(t.textContent).getTime() : 0);
+            const lat = nodes[i].getAttribute('lat') || nodes[i].getElementsByTagName('LatitudeDegrees')[0]?.textContent;
+            const lon = nodes[i].getAttribute('lon') || nodes[i].getElementsByTagName('LongitudeDegrees')[0]?.textContent;
+            const parsedLat = parseFloat(lat);
+            const parsedLon = parseFloat(lon);
+
+            if (!Number.isNaN(parsedLat) && !Number.isNaN(parsedLon)) {
+                lats.push(parsedLat);
+                lons.push(parsedLon);
+                const t = nodes[i].getElementsByTagName('time')[0] || nodes[i].getElementsByTagName('Time')[0];
+                const parsedTime = t ? new Date(t.textContent).getTime() : 0;
+                times.push(Number.isNaN(parsedTime) ? 0 : parsedTime);
             }
         }
 
         if (lats.length < 2) return null;
 
         for (let i = 1; i < lats.length; i++) {
-            let d = calculateDistance(lats[i - 1], lons[i - 1], lats[i], lons[i]);
-            let diff = (times[i] - times[i - 1]) / 1000;
+            const d = calculateDistance(lats[i - 1], lons[i - 1], lats[i], lons[i]);
+            const diff = (times[i] > 0 && times[i - 1] > 0) ? (times[i] - times[i - 1]) / 1000 : 1;
             rawSpeeds.push(diff > 0 ? (d / diff) * 3.6 : 0);
         }
 
         let motorSec = 0, flightSec = 0;
         for (let i = 0; i < rawSpeeds.length; i++) {
-            let window = rawSpeeds.slice(Math.max(0, i - 2), i + 3);
-            let median = window.sort((a, b) => a - b)[Math.floor(window.length / 2)] || 0;
-            let finalSpeed = median * 0.92;
+            const window = rawSpeeds.slice(Math.max(0, i - 2), i + 3).filter(n => !Number.isNaN(n));
+            const median = window.length ? [...window].sort((a, b) => a - b)[Math.floor(window.length / 2)] : 0;
+            const finalSpeed = median * 0.92;
             calibratedSpeeds.push(finalSpeed);
-            let timeDiff = (times[i + 1] - times[i]) / 1000;
+
+            const timeDiff = (times[i + 1] > 0 && times[i] > 0) ? (times[i + 1] - times[i]) / 1000 : 1;
             if (timeDiff > 0 && timeDiff < 30) {
                 if (finalSpeed > 2.0) motorSec += timeDiff;
                 if (finalSpeed >= 16.5) flightSec += timeDiff;
             }
         }
 
-        const totalSessionTime = Math.round((times[times.length - 1] - times[0]) / 60000);
+        const validTimes = times.filter(t => t > 0);
+        const totalSessionTime = validTimes.length >= 2
+            ? Math.round((validTimes[validTimes.length - 1] - validTimes[0]) / 60000)
+            : 0;
+        const firstDate = validTimes.length ? new Date(validTimes[0]) : new Date();
+        const maxSpd = calibratedSpeeds.length ? Math.max(...calibratedSpeeds).toFixed(1) : '0.0';
 
         const data = {
-            displayName: fileName.split('.')[0],
-            dateStr: new Date(times[0]).toLocaleDateString('en-CA', { month: 'short', day: 'numeric' }),
+            displayName: fileName.replace(/\.(gpx|tcx)$/i, ''),
+            dateStr: firstDate.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' }),
             flightTime: Math.round(flightSec / 60),
             motorTime: Math.round(motorSec / 60),
             totalSessionTime: totalSessionTime,
-            maxSpeed: Math.max(...calibratedSpeeds).toFixed(1),
+            maxSpeed: maxSpd,
             lats,
             lons,
             speeds: calibratedSpeeds,
@@ -286,7 +341,7 @@ document.addEventListener('DOMContentLoaded', () => {
             gear
         };
 
-        let key = `Swellpath_${Date.now()}`;
+        const key = `Swellpath_${Date.now()}`;
         localStorage.setItem(key, JSON.stringify(data));
         return key;
     }
@@ -326,7 +381,7 @@ document.addEventListener('DOMContentLoaded', () => {
         state.inboundLeg = state.fullTrack.slice(apexIndex);
 
         let totalD = 0;
-        let rawRuns = [];
+        const rawRuns = [];
         let currentRun = [];
         let missCount = 0;
         const SPEED_THRESHOLD = 16.5;
@@ -398,8 +453,11 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function loadSession(key) {
-        const data = JSON.parse(localStorage.getItem(key));
-        if (!data) return;
+        const raw = localStorage.getItem(key);
+        if (!raw) return;
+        const data = JSON.parse(raw);
+        if (!data || !Array.isArray(data.lats) || data.lats.length < 2) return;
+
         stopTrackAnimation();
         state.currentData = data;
 
@@ -419,8 +477,10 @@ document.addEventListener('DOMContentLoaded', () => {
         renderMap();
 
         const d = getEl('dashboard');
-        d.classList.remove('dashboard-hidden');
-        d.style.display = 'grid';
+        if (d) {
+            d.classList.remove('dashboard-hidden');
+            d.style.display = 'grid';
+        }
     }
 
     function renderMap() {
@@ -438,8 +498,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const showOnlyWaves = getEl('toggleWaveOnly')?.checked;
 
         if (!showOnlyWaves) {
-            L.polyline(state.outboundLeg, { color: '#64748b', weight: 2.5, opacity: 0.55 }).addTo(state.map);
-            L.polyline(state.inboundLeg, { color: '#94a3b8', weight: 2.5, opacity: 0.55, dashArray: '4, 6' }).addTo(state.map);
+            if (state.outboundLeg.length > 1) {
+                L.polyline(state.outboundLeg, { color: '#64748b', weight: 2.5, opacity: 0.55 }).addTo(state.map);
+            }
+            if (state.inboundLeg.length > 1) {
+                L.polyline(state.inboundLeg, { color: '#94a3b8', weight: 2.5, opacity: 0.55, dashArray: '4, 6' }).addTo(state.map);
+            }
         }
 
         state.waveRuns.forEach((waveObj, idx) => {
@@ -457,7 +521,7 @@ document.addEventListener('DOMContentLoaded', () => {
             `);
         });
 
-        if (state.longestTrack.length > 0) {
+        if (state.longestTrack.length > 1) {
             L.polyline(state.longestTrack, {
                 color: '#d97706',
                 weight: 6.5,
@@ -468,7 +532,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const boundsTrack = (showOnlyWaves && state.waveTracks.length > 1)
             ? state.waveTracks
             : state.fullTrack;
-        state.map.fitBounds(L.latLngBounds(boundsTrack), { padding: [24, 24] });
+
+        if (boundsTrack.length > 1) {
+            state.map.fitBounds(L.latLngBounds(boundsTrack), { padding: [24, 24] });
+        }
+
+        setTimeout(() => {
+            if (state.map) state.map.invalidateSize();
+        }, 100);
     }
 
     // --- SPEED-SCALED TRACK REPLAY ANIMATION ---
@@ -704,12 +775,21 @@ document.addEventListener('DOMContentLoaded', () => {
         const sel = getEl('savedSessions');
         if (!sel) return;
         sel.innerHTML = '<option value="">-- Saved Sessions --</option>';
-        Object.keys(localStorage).filter(k => k.startsWith('Swellpath_')).forEach(k => {
-            let opt = document.createElement('option');
-            opt.value = k;
-            let rawData = JSON.parse(localStorage.getItem(k));
-            opt.textContent = `${rawData.displayName || k.replace('Swellpath_', '')} (${rawData.dateStr || ''})`;
-            sel.appendChild(opt);
-        });
+        Object.keys(localStorage)
+            .filter(k => k.startsWith('Swellpath_'))
+            .sort()
+            .reverse()
+            .forEach(k => {
+                try {
+                    const rawData = JSON.parse(localStorage.getItem(k));
+                    if (!rawData) return;
+                    const opt = document.createElement('option');
+                    opt.value = k;
+                    opt.textContent = `${rawData.displayName || k.replace('Swellpath_', '')} (${rawData.dateStr || ''})`;
+                    sel.appendChild(opt);
+                } catch (e) {
+                    console.warn('Skipping corrupt session entry:', k);
+                }
+            });
     }
 });
