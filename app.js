@@ -3,9 +3,9 @@ document.addEventListener('DOMContentLoaded', () => {
         map: null,
         fullTrack: [],
         fullSpeeds: [],
-        waveRuns: [],       // Array of individual run arrays [{coord, speed}, ...]
-        waveTracks: [],     // Flat list of wave coordinates for replay
-        waveSpeeds: [],     // Matching speeds for wave replay
+        waveRuns: [],
+        waveTracks: [],
+        waveSpeeds: [],
         longestTrack: [],
         fastestTrack: { speed: 0 },
         currentData: null,
@@ -27,28 +27,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- INITIALIZATION ---
     populateSavedSessions();
+    checkUrlForSharedSession();
 
     getEl('loadSessionBtn')?.addEventListener('click', () => {
         const key = getEl('savedSessions').value;
-        if (key) loadSession(key);
+        if (key) {
+            getEl('sharedBanner').style.display = 'none';
+            loadSession(key);
+        }
     });
 
     getEl('toggleWaveOnly')?.addEventListener('change', () => {
         if (state.currentData) {
             stopTrackAnimation();
             renderMap();
-        }
-    });
-
-    getEl('lockHeadingBtn')?.addEventListener('click', () => {
-        if (state.fullTrack.length > 3 && state.currentData) {
-            stopTrackAnimation();
-            processApexLegs(state.currentData);
-            renderMap();
-            getEl('lockHeadingBtn').textContent = 'Apex Legs Recalculated';
-            setTimeout(() => {
-                getEl('lockHeadingBtn').textContent = 'Auto-Detect Outbound/Inbound';
-            }, 2500);
         }
     });
 
@@ -67,6 +59,134 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
     });
+
+    // --- INTERACTIVE SESSION LINK SHARING (OPTION 1) ---
+    getEl('copyLinkBtn')?.addEventListener('click', async () => {
+        if (!state.currentData) return;
+        const shareUrl = buildShareableUrl(state.currentData);
+        const btn = getEl('copyLinkBtn');
+
+        try {
+            if (navigator.share && /iPhone|iPad|Android/i.test(navigator.userAgent)) {
+                await navigator.share({
+                    title: `Swellpath Session • ${state.currentData.gear?.location || state.currentData.displayName}`,
+                    text: `Check out my hydrofoil session (${getEl('longestWave').textContent} longest wave, ${getEl('maxSpeed').textContent} max speed):`,
+                    url: shareUrl
+                });
+            } else {
+                await navigator.clipboard.writeText(shareUrl);
+                btn.textContent = '✓ Link Copied to Clipboard!';
+                btn.classList.add('copied-state');
+                setTimeout(() => {
+                    btn.textContent = '🔗 Copy Interactive Link';
+                    btn.classList.remove('copied-state');
+                }, 2500);
+            }
+        } catch (err) {
+            // Fallback clipboard copy if native share sheet is dismissed
+            try {
+                await navigator.clipboard.writeText(shareUrl);
+                btn.textContent = '✓ Link Copied!';
+                btn.classList.add('copied-state');
+                setTimeout(() => {
+                    btn.textContent = '🔗 Copy Interactive Link';
+                    btn.classList.remove('copied-state');
+                }, 2500);
+            } catch (e) {
+                prompt('Copy this interactive session link:', shareUrl);
+            }
+        }
+    });
+
+    function buildShareableUrl(data) {
+        // Keep full resolution on wave points (>= 16.5 km/h), downsample cruising points by 4x
+        const compactLats = [];
+        const compactLons = [];
+        const compactSpeeds = [];
+
+        for (let i = 0; i < data.lats.length; i++) {
+            const spd = data.speeds[i - 1] || 0;
+            const isWavePoint = spd >= 16.5;
+            if (isWavePoint || i % 4 === 0 || i === data.lats.length - 1) {
+                compactLats.push(Number(data.lats[i].toFixed(5)));
+                compactLons.push(Number(data.lons[i].toFixed(5)));
+                compactSpeeds.push(Number(spd.toFixed(1)));
+            }
+        }
+
+        const payload = {
+            v: 1,
+            n: data.displayName,
+            d: data.dateStr,
+            ft: data.flightTime,
+            mt: data.motorTime,
+            tt: data.totalSessionTime,
+            ms: data.maxSpeed,
+            g: {
+                l: getEl('locationInput')?.value || data.gear?.location || '',
+                dr: getEl('gearFoilDrive')?.value || data.gear?.drive || '',
+                f: getEl('gearFoil')?.value || data.gear?.foil || '',
+                w: getEl('gearWing')?.value || data.gear?.wing || ''
+            },
+            la: compactLats,
+            lo: compactLons,
+            sp: compactSpeeds
+        };
+
+        const compressed = LZString.compressToEncodedURIComponent(JSON.stringify(payload));
+        const baseUrl = window.location.origin + window.location.pathname;
+        return `${baseUrl}#s=${compressed}`;
+    }
+
+    function checkUrlForSharedSession() {
+        const hash = window.location.hash;
+        if (!hash || !hash.startsWith('#s=')) return;
+
+        try {
+            const encoded = hash.slice(3);
+            const jsonStr = LZString.decompressFromEncodedURIComponent(encoded);
+            if (!jsonStr) return;
+
+            const p = JSON.parse(jsonStr);
+            const reconstructed = {
+                displayName: `[Shared] ${p.n || 'Session'}`,
+                dateStr: p.d || '',
+                flightTime: p.ft || 0,
+                motorTime: p.mt || 0,
+                totalSessionTime: p.tt || 0,
+                maxSpeed: p.ms || '0.0',
+                lats: p.la || [],
+                lons: p.lo || [],
+                speeds: (p.sp || []).slice(1),
+                times: [],
+                gear: {
+                    location: p.g?.l || '',
+                    drive: p.g?.dr || '',
+                    foil: p.g?.f || '',
+                    wing: p.g?.w || ''
+                }
+            };
+
+            const key = `Swellpath_Shared_${Date.now()}`;
+            localStorage.setItem(key, JSON.stringify(reconstructed));
+            populateSavedSessions();
+            getEl('savedSessions').value = key;
+            loadSession(key);
+
+            const banner = getEl('sharedBanner');
+            const bannerText = getEl('sharedBannerText');
+            if (banner && bannerText) {
+                const locLabel = reconstructed.gear.location ? ` • ${reconstructed.gear.location}` : '';
+                bannerText.textContent = `Shared Session (${reconstructed.dateStr}${locLabel})`;
+                banner.style.display = 'flex';
+            }
+
+            // Clean URL hash so refreshing doesn't duplicate the shared session
+            history.replaceState(null, '', window.location.pathname + window.location.search);
+        } catch (err) {
+            console.error('Failed to decode shared session link:', err);
+        }
+    }
 
     // --- FILE UPLOAD ---
     const dropZone = getEl('dropZone');
@@ -92,6 +212,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function handleFileUpload(file) {
         const reader = new FileReader();
         reader.onload = (ev) => {
+            getEl('sharedBanner').style.display = 'none';
             const gear = {
                 location: getEl('locationInput')?.value || '',
                 drive: getEl('gearFoilDrive')?.value || '',
@@ -170,7 +291,6 @@ document.addEventListener('DOMContentLoaded', () => {
         return key;
     }
 
-    // 3-point moving average to reduce raw GPS zig-zags
     function smoothCoords(lats, lons) {
         return lats.map((lat, i) => {
             if (i === 0 || i === lats.length - 1) return [lat, lons[i]];
@@ -180,7 +300,6 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
-    // Apex-based leg detection + gap-tolerant wave run filtering
     function processApexLegs(data) {
         state.fullTrack = smoothCoords(data.lats, data.lons);
         state.fullSpeeds = [0, ...data.speeds];
@@ -192,7 +311,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
         if (state.fullTrack.length === 0) return;
 
-        // 1. Find turnaround apex from launch point
         const startPoint = state.fullTrack[0];
         let maxDist = 0;
         let apexIndex = 0;
@@ -207,7 +325,6 @@ document.addEventListener('DOMContentLoaded', () => {
         state.outboundLeg = state.fullTrack.slice(0, apexIndex + 1);
         state.inboundLeg = state.fullTrack.slice(apexIndex);
 
-        // 2. Detect wave runs with gap tolerance & minimum distance filter
         let totalD = 0;
         let rawRuns = [];
         let currentRun = [];
@@ -255,7 +372,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 maxS = Math.max(maxS, run[j].speed);
             }
 
-            // Discard short GPS noise spikes
             if (rd < MIN_WAVE_METERS) return;
 
             state.waveRuns.push({ points: run, distance: rd, maxSpeed: maxS });
@@ -314,7 +430,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
         state.map = L.map('mapContainer').setView(state.fullTrack[0], 14);
 
-        // Clean OpenStreetMap tiles (no API key watermarks)
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
             attribution: '&copy; OpenStreetMap contributors',
             maxZoom: 19
@@ -327,7 +442,6 @@ document.addEventListener('DOMContentLoaded', () => {
             L.polyline(state.inboundLeg, { color: '#94a3b8', weight: 2.5, opacity: 0.55, dashArray: '4, 6' }).addTo(state.map);
         }
 
-        // Draw each valid wave run individually so tapping inspects that specific wave
         state.waveRuns.forEach((waveObj, idx) => {
             const coords = waveObj.points.map(p => p.coord);
             const poly = L.polyline(coords, {
@@ -343,7 +457,6 @@ document.addEventListener('DOMContentLoaded', () => {
             `);
         });
 
-        // Highlight longest wave in gold
         if (state.longestTrack.length > 0) {
             L.polyline(state.longestTrack, {
                 color: '#d97706',
@@ -405,7 +518,6 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!replayState.playing) return;
 
             const currentSpeed = replayState.speeds[replayState.index] || 10;
-            // Faster rider speed = shorter delay between frames (14ms on fast waves up to 65ms when slow)
             const dynamicDelay = Math.max(14, Math.min(65, 650 / Math.max(currentSpeed, 6)));
 
             if (timestamp - lastStepTime >= dynamicDelay) {
@@ -413,7 +525,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 replayState.index++;
 
                 if (replayState.index >= replayState.coords.length) {
-                    // Loop cleanly back to start
                     replayState.index = 0;
                     replayState.trail.setLatLngs([replayState.coords[0]]);
                     replayState.marker.setLatLng(replayState.coords[0]);
@@ -494,11 +605,9 @@ document.addEventListener('DOMContentLoaded', () => {
         const ctx = canvas.getContext('2d');
         const data = state.currentData;
 
-        // 1. Background
         ctx.fillStyle = '#f8fafc';
         ctx.fillRect(0, 0, 1080, 1350);
 
-        // 2. Header
         ctx.fillStyle = '#0f172a';
         ctx.font = 'bold 72px -apple-system, sans-serif';
         ctx.fillText('SWELLPATH', 80, 120);
@@ -507,7 +616,6 @@ document.addEventListener('DOMContentLoaded', () => {
         const loc = getEl('locationInput')?.value || 'LOCAL SESSION';
         ctx.fillText(`${loc.toUpperCase()} • ${data.dateStr}`, 80, 180);
 
-        // 3. Map Schematic Box
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(80, 220, 920, 320);
         ctx.strokeStyle = '#e2e8f0';
@@ -539,7 +647,6 @@ document.addEventListener('DOMContentLoaded', () => {
             ctx.stroke();
         }
 
-        // 4. Stats Grid
         const drawStatCard = (label, val, x, y) => {
             ctx.fillStyle = '#ffffff';
             ctx.fillRect(x, y, 440, 110);
@@ -564,7 +671,6 @@ document.addEventListener('DOMContentLoaded', () => {
         drawStatCard('FLIGHT TIME', `${data.flightTime} min`, 80, 970);
         drawStatCard('MOTOR TIME', `${data.motorTime} min`, 560, 970);
 
-        // 5. Gear Details Strip
         ctx.fillStyle = '#0f172a';
         ctx.fillRect(0, 1110, 1080, 240);
         ctx.fillStyle = '#06b6d4';
