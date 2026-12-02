@@ -27,6 +27,7 @@
             --brand-primary: #0284c7;
             --brand-accent: #06b6d4;
             --gold-accent: #d97706;
+            --success-green: #059669;
             --border-light: #e2e8f0;
             --shadow-subtle: 0 4px 14px 0 rgba(15, 23, 42, 0.05);
         }
@@ -83,6 +84,19 @@
             display: flex;
             flex-direction: column;
             gap: 20px;
+        }
+
+        .shared-banner {
+            background: linear-gradient(135deg, #0284c7, #06b6d4);
+            color: #ffffff;
+            padding: 12px 18px;
+            border-radius: 12px;
+            font-size: 0.88rem;
+            font-weight: 600;
+            display: none;
+            justify-content: space-between;
+            align-items: center;
+            box-shadow: var(--shadow-subtle);
         }
 
         .instructions-panel {
@@ -303,6 +317,18 @@
             background: var(--gold-accent);
         }
 
+        .action-btn.share-link-btn {
+            background: #0f172a;
+        }
+
+        .action-btn.share-link-btn:hover {
+            background: #1e293b;
+        }
+
+        .action-btn.copied-state {
+            background: var(--success-green);
+        }
+
         .button-stack {
             display: flex;
             gap: 8px;
@@ -379,6 +405,11 @@
     </header>
 
     <main class="container">
+
+        <div id="sharedBanner" class="shared-banner">
+            <span id="sharedBannerText">Viewing Shared Session</span>
+            <span style="font-size: 0.78rem; opacity: 0.9;">Saved to your device</span>
+        </div>
         
         <div class="instructions-panel">
             <h3>Import Your Session in Seconds</h3>
@@ -392,8 +423,8 @@
                     <span>Drag your file directly onto the upload card below or tap to select from files.</span>
                 </div>
                 <div class="instructions-step">
-                    <strong>3. Instant Run Analysis</strong>
-                    <span>Swellpath immediately parses wave counts, max speeds, glides, and leg directions.</span>
+                    <strong>3. Instant Run & Share</strong>
+                    <span>Swellpath parses your waves, animates your replay, and creates shareable session links.</span>
                 </div>
             </div>
         </div>
@@ -438,7 +469,7 @@
                 </div>
                 <div class="gear-input-group">
                     <label for="gearFoil">Foil Setup</label>
-                    <input type="text" id="gearFoil" placeholder="e.g., NP Glide Surf">
+                    <input type="text" id="gearFoil" placeholder="e.g., North SF980">
                 </div>
                 <div class="gear-input-group">
                     <label for="gearWing">Wing / Paddle</label>
@@ -455,7 +486,7 @@
 
             <div class="button-stack">
                 <button id="replayBtn" class="action-btn" type="button">▶ Replay Track</button>
-                <button id="lockHeadingBtn" class="action-btn" type="button">Auto-Detect Outbound/Inbound</button>
+                <button id="copyLinkBtn" class="action-btn share-link-btn" type="button">🔗 Copy Interactive Link</button>
                 <button id="shareBtn" class="action-btn" type="button">Generate Session Badge</button>
             </div>
         </div>
@@ -476,6 +507,7 @@
     </div>
 
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js"></script>
     <script src="app.js"></script>
 </body>
 </html>
