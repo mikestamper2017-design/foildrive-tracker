@@ -2,19 +2,19 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Swellpath | Precision Hydrofoil Telemetry</title>
-    
+
     <meta property="og:title" content="Swellpath | Precision Session Analytics">
     <meta property="og:description" content="Review, map, and analyze your hydrofoil sessions.">
     <meta property="og:image" content="https://swellpath.app/assets/swellpath-og-image.png">
     <meta property="og:url" content="https://swellpath.app">
-    
+
     <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
     <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32x32.png">
     <link rel="icon" type="image/png" sizes="16x16" href="./assets/favicon-16x16.png">
     <link rel="manifest" href="./site.webmanifest">
-    
+
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <style>
         :root {
@@ -30,6 +30,10 @@
             --success-green: #059669;
             --border-light: #e2e8f0;
             --shadow-subtle: 0 4px 14px 0 rgba(15, 23, 42, 0.05);
+        }
+
+        * {
+            box-sizing: border-box;
         }
 
         body {
@@ -175,6 +179,7 @@
             display: flex;
             align-items: center;
             gap: 12px;
+            flex-wrap: wrap;
             box-shadow: var(--shadow-subtle);
         }
 
@@ -187,6 +192,7 @@
 
         .saved-panel select {
             flex: 1;
+            min-width: 180px;
             padding: 8px 12px;
             border: 1px solid var(--border-light);
             border-radius: 8px;
@@ -372,7 +378,7 @@
 
         .share-modal-overlay {
             position: fixed;
-            top: 0; left: 0; right: 0; bottom: 0;
+            inset: 0;
             background: rgba(15, 23, 42, 0.6);
             backdrop-filter: blur(4px);
             display: none;
@@ -388,7 +394,7 @@
             max-width: 420px;
             width: 90%;
             text-align: center;
-            box-shadow: 0 20px 25px -5px rgba(0,0,0,0.1);
+            box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1);
         }
     </style>
 </head>
@@ -410,7 +416,7 @@
             <span id="sharedBannerText">Viewing Shared Session</span>
             <span style="font-size: 0.78rem; opacity: 0.9;">Saved to your device</span>
         </div>
-        
+
         <div class="instructions-panel">
             <h3>Import Your Session in Seconds</h3>
             <div class="instructions-grid">
@@ -431,7 +437,7 @@
 
         <div id="dropZone" class="drop-zone">
             <div class="drop-zone-text">
-                <span class="desktop-text">Drag & Drop .GPX or .TCX file here</span>
+                <span class="desktop-text">Drag &amp; Drop .GPX or .TCX file here</span>
                 <span class="drop-hint">or tap to select from device files</span>
             </div>
             <input type="file" id="fileInput" accept=".tcx,.gpx,.TCX,.GPX" style="display:none">
@@ -485,8 +491,8 @@
             </label>
 
             <div class="button-stack">
-                <button id="replayBtn" class="action-btn" type="button">▶ Replay Track</button>
-                <button id="copyLinkBtn" class="action-btn share-link-btn" type="button">🔗 Copy Interactive Link</button>
+                <button id="replayBtn" class="action-btn" type="button">&#9654; Replay Track</button>
+                <button id="copyLinkBtn" class="action-btn share-link-btn" type="button">&#128279; Copy Interactive Link</button>
                 <button id="shareBtn" class="action-btn" type="button">Generate Session Badge</button>
             </div>
         </div>
