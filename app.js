@@ -460,20 +460,27 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- CORE PARSER (GPS + Speed + Heart Rate) ---
     function extractHeartRate(node, fallbackHr) {
-        const hrEl =
-            node.getElementsByTagName('gpxtpx:hr')[0] ||
-            node.getElementsByTagName('ns3:hr')[0] ||
-            node.getElementsByTagName('hr')[0] ||
-            node.getElementsByTagName('HeartRateBpm')[0]?.getElementsByTagName('Value')[0];
-
-        if (hrEl && hrEl.textContent) {
-            const bpm = parseInt(hrEl.textContent.trim(), 10);
-            if (!Number.isNaN(bpm) && bpm > 25 && bpm < 240) {
-                return bpm;
-            }
+    // 1. Check any XML namespace for <hr> (covers gpxtpx:hr, ns3:hr, tp1:hr, etc.)
+    const hrNodes = node.getElementsByTagNameNS('*', 'hr');
+    if (hrNodes && hrNodes.length > 0) {
+        const bpm = parseInt(hrNodes[0].textContent?.trim() || '', 10);
+        if (!Number.isNaN(bpm) && bpm > 25 && bpm < 240) {
+            return bpm;
         }
-        return fallbackHr || 0;
     }
+
+    // 2. Check TCX <HeartRateBpm><Value>
+    const tcxHrNodes = node.getElementsByTagNameNS('*', 'HeartRateBpm');
+    if (tcxHrNodes && tcxHrNodes.length > 0) {
+        const valNode = tcxHrNodes[0].getElementsByTagNameNS('*', 'Value')[0];
+        const bpm = parseInt(valNode?.textContent?.trim() || '', 10);
+        if (!Number.isNaN(bpm) && bpm > 25 && bpm < 240) {
+            return bpm;
+        }
+    }
+
+    return fallbackHr || 0;
+}
 
     function parseGPX(xmlString, fileName, gear) {
         const parser = new DOMParser();
