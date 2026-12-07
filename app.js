@@ -3,14 +3,23 @@ document.addEventListener('DOMContentLoaded', () => {
         map: null,
         fullTrack: [],
         fullSpeeds: [],
+        fullHrs: [],
         waveRuns: [],
         waveTracks: [],
         waveSpeeds: [],
+        waveHrs: [],
         longestTrack: [],
         fastestTrack: { speed: 0 },
         currentData: null,
         outboundLeg: [],
-        inboundLeg: []
+        inboundLeg: [],
+        waveDirection: null
+    };
+
+    let directionPickState = {
+        active: false,
+        firstPoint: null,
+        tempMarker: null
     };
 
     let replayState = {
@@ -19,6 +28,7 @@ document.addEventListener('DOMContentLoaded', () => {
         trail: null,
         coords: [],
         speeds: [],
+        hrs: [],
         index: 0,
         playing: false
     };
@@ -57,8 +67,22 @@ document.addEventListener('DOMContentLoaded', () => {
             lats: (data.lats || []).map(v => Number(Number(v).toFixed(5))),
             lons: (data.lons || []).map(v => Number(Number(v).toFixed(5))),
             speeds: (data.speeds || []).map(v => Number(Number(v).toFixed(1))),
+            hrs: (data.hrs || []).map(v => (v ? Math.round(v) : 0)),
+            waveDirection: data.waveDirection || null,
             gear: data.gear || { location: '', drive: '', foil: '', wing: '' }
         };
+    }
+
+    function persistCurrentSession() {
+        if (!state.currentData) return;
+        const activeKey = getEl('savedSessions')?.value;
+        if (!activeKey) return;
+        state.currentData.waveDirection = state.waveDirection;
+        try {
+            saveSessionSafely(activeKey, state.currentData);
+        } catch (err) {
+            console.warn('Could not persist session update:', err);
+        }
     }
 
     function saveSessionSafely(key, data) {
@@ -85,7 +109,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     localStorage.setItem(key, serialized);
                     return;
                 } catch (_) {
-                    // Continue removing oldest sessions until space frees up
+                    // Continue pruning oldest sessions
                 }
             }
 
@@ -112,7 +136,6 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 
-    // Save gear changes automatically to active session
     ['locationInput', 'gearFoilDrive', 'gearFoil', 'gearWing'].forEach(id => {
         getEl(id)?.addEventListener('input', () => {
             if (state.currentData) {
@@ -122,17 +145,123 @@ document.addEventListener('DOMContentLoaded', () => {
                     foil: getEl('gearFoil')?.value || '',
                     wing: getEl('gearWing')?.value || ''
                 };
-                const activeKey = getEl('savedSessions')?.value;
-                if (activeKey) {
-                    try {
-                        saveSessionSafely(activeKey, state.currentData);
-                    } catch (err) {
-                        console.warn('Could not persist gear update:', err);
-                    }
-                }
+                persistCurrentSession();
             }
         });
     });
+
+    // --- WAVE DIRECTION ARROW CONTROLS ---
+    function syncDirectionUi() {
+        const clearBtn = getEl('clearDirectionBtn');
+        const setBtn = getEl('setDirectionBtn');
+        const promptEl = getEl('directionPrompt');
+
+        if (clearBtn) {
+            clearBtn.style.display = state.waveDirection ? 'inline-block' : 'none';
+        }
+        if (setBtn) {
+            setBtn.classList.toggle('direction-active', directionPickState.active);
+            setBtn.textContent = directionPickState.active
+                ? (directionPickState.firstPoint ? '🎯 Tap Ride Direction (Point 2)...' : '🎯 Tap Wave Start (Point 1)...')
+                : '🧭 Set Wave Direction';
+        }
+        if (promptEl) {
+            promptEl.style.display = directionPickState.active ? 'block' : 'none';
+            if (directionPickState.active) {
+                promptEl.innerHTML = directionPickState.firstPoint
+                    ? 'Point 1 locked! Now tap <strong>Point 2</strong> on the map in the direction the waves travel.'
+                    : 'Tap <strong>Point 1</strong> (wave start) on the map, then tap <strong>Point 2</strong> (direction waves ride).';
+            }
+        }
+    }
+
+    getEl('setDirectionBtn')?.addEventListener('click', () => {
+        if (!state.map || !state.currentData) return;
+        stopTrackAnimation();
+
+        directionPickState.active = !directionPickState.active;
+        directionPickState.firstPoint = null;
+        if (directionPickState.tempMarker && state.map) {
+            state.map.removeLayer(directionPickState.tempMarker);
+            directionPickState.tempMarker = null;
+        }
+        syncDirectionUi();
+    });
+
+    getEl('clearDirectionBtn')?.addEventListener('click', () => {
+        state.waveDirection = null;
+        directionPickState.active = false;
+        directionPickState.firstPoint = null;
+        if (directionPickState.tempMarker && state.map) {
+            state.map.removeLayer(directionPickState.tempMarker);
+            directionPickState.tempMarker = null;
+        }
+        persistCurrentSession();
+        syncDirectionUi();
+        if (state.currentData) {
+            processApexLegs(state.currentData);
+            renderMap();
+        }
+    });
+
+    function calculateBearing(lat1, lon1, lat2, lon2) {
+        const φ1 = lat1 * Math.PI / 180;
+        const φ2 = lat2 * Math.PI / 180;
+        const Δλ = (lon2 - lon1) * Math.PI / 180;
+        const y = Math.sin(Δλ) * Math.cos(φ2);
+        const x = Math.cos(φ1) * Math.sin(φ2) - Math.sin(φ1) * Math.cos(φ2) * Math.cos(Δλ);
+        const θ = Math.atan2(y, x) * 180 / Math.PI;
+        return (θ + 360) % 360;
+    }
+
+    function angleDiffDeg(a, b) {
+        const diff = Math.abs(a - b) % 360;
+        return diff > 180 ? 360 - diff : diff;
+    }
+
+    function drawWaveDirectionOverlay() {
+        if (!state.map || !state.waveDirection) return;
+        const { start, end } = state.waveDirection;
+        if (!start || !end) return;
+
+        L.polyline([start, end], {
+            color: '#7c3aed',
+            weight: 4,
+            opacity: 0.9,
+            dashArray: '8, 6'
+        }).addTo(state.map);
+
+        const bearing = calculateBearing(start[0], start[1], end[0], end[1]);
+        const wingLenMeters = 55;
+        const leftWing = destinationPoint(end[0], end[1], (bearing + 150) % 360, wingLenMeters);
+        const rightWing = destinationPoint(end[0], end[1], (bearing + 210) % 360, wingLenMeters);
+
+        L.polygon([end, leftWing, rightWing], {
+            color: '#7c3aed',
+            fillColor: '#7c3aed',
+            fillOpacity: 0.95,
+            weight: 2
+        }).addTo(state.map).bindPopup(`<strong>Surf Direction</strong><br>Bearing: ${Math.round(bearing)}°`);
+    }
+
+    function destinationPoint(lat, lon, bearingDeg, distanceMeters) {
+        const R = 6371000;
+        const δ = distanceMeters / R;
+        const θ = bearingDeg * Math.PI / 180;
+        const φ1 = lat * Math.PI / 180;
+        const λ1 = lon * Math.PI / 180;
+
+        const φ2 = Math.asin(
+            Math.sin(φ1) * Math.cos(δ) +
+            Math.cos(φ1) * Math.sin(δ) * Math.cos(θ)
+        );
+        const λ2 = λ1 + Math.atan2(
+            Math.sin(θ) * Math.sin(δ) * Math.cos(φ1),
+            Math.cos(δ) - Math.sin(φ1) * Math.sin(φ2)
+        );
+
+        return [φ2 * 180 / Math.PI, ((λ2 * 180 / Math.PI) + 540) % 360 - 180];
+    }
 
     // --- INTERACTIVE SESSION LINK SHARING ---
     getEl('copyLinkBtn')?.addEventListener('click', async () => {
@@ -180,25 +309,29 @@ document.addEventListener('DOMContentLoaded', () => {
         const compactLats = [];
         const compactLons = [];
         const compactSpeeds = [];
+        const compactHrs = [];
 
         for (let i = 0; i < data.lats.length; i++) {
             const spd = data.speeds[i - 1] || 0;
+            const hr = data.hrs?.[i] || 0;
             const isWavePoint = spd >= 16.5;
             if (isWavePoint || i % 4 === 0 || i === data.lats.length - 1) {
                 compactLats.push(Number(data.lats[i].toFixed(5)));
                 compactLons.push(Number(data.lons[i].toFixed(5)));
                 compactSpeeds.push(Number(spd.toFixed(1)));
+                compactHrs.push(Math.round(hr));
             }
         }
 
         const payload = {
-            v: 1,
+            v: 2,
             n: data.displayName,
             d: data.dateStr,
             ft: data.flightTime,
             mt: data.motorTime,
             tt: data.totalSessionTime,
             ms: data.maxSpeed,
+            wd: state.waveDirection,
             g: {
                 l: getEl('locationInput')?.value || data.gear?.location || '',
                 dr: getEl('gearFoilDrive')?.value || data.gear?.drive || '',
@@ -207,7 +340,8 @@ document.addEventListener('DOMContentLoaded', () => {
             },
             la: compactLats,
             lo: compactLons,
-            sp: compactSpeeds
+            sp: compactSpeeds,
+            hr: compactHrs
         };
 
         const compressed = LZString.compressToEncodedURIComponent(JSON.stringify(payload));
@@ -236,7 +370,8 @@ document.addEventListener('DOMContentLoaded', () => {
                 lats: p.la || [],
                 lons: p.lo || [],
                 speeds: (p.sp || []).slice(1),
-                times: [],
+                hrs: p.hr || [],
+                waveDirection: p.wd || null,
                 gear: {
                     location: p.g?.l || '',
                     drive: p.g?.dr || '',
@@ -323,7 +458,23 @@ document.addEventListener('DOMContentLoaded', () => {
         reader.readAsText(file);
     }
 
-    // --- CORE LOGIC ---
+    // --- CORE PARSER (GPS + Speed + Heart Rate) ---
+    function extractHeartRate(node, fallbackHr) {
+        const hrEl =
+            node.getElementsByTagName('gpxtpx:hr')[0] ||
+            node.getElementsByTagName('ns3:hr')[0] ||
+            node.getElementsByTagName('hr')[0] ||
+            node.getElementsByTagName('HeartRateBpm')[0]?.getElementsByTagName('Value')[0];
+
+        if (hrEl && hrEl.textContent) {
+            const bpm = parseInt(hrEl.textContent.trim(), 10);
+            if (!Number.isNaN(bpm) && bpm > 25 && bpm < 240) {
+                return bpm;
+            }
+        }
+        return fallbackHr || 0;
+    }
+
     function parseGPX(xmlString, fileName, gear) {
         const parser = new DOMParser();
         const xmlDoc = parser.parseFromString(xmlString, 'text/xml');
@@ -331,7 +482,8 @@ document.addEventListener('DOMContentLoaded', () => {
             throw new Error('Invalid XML format in file.');
         }
 
-        let lats = [], lons = [], times = [], rawSpeeds = [], calibratedSpeeds = [];
+        let lats = [], lons = [], times = [], hrs = [], rawSpeeds = [], calibratedSpeeds = [];
+        let lastHr = 0;
 
         let nodes = xmlDoc.getElementsByTagName('trkpt');
         if (!nodes.length) nodes = xmlDoc.getElementsByTagName('Trackpoint');
@@ -349,6 +501,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 const t = nodes[i].getElementsByTagName('time')[0] || nodes[i].getElementsByTagName('Time')[0];
                 const parsedTime = t ? new Date(t.textContent).getTime() : 0;
                 times.push(Number.isNaN(parsedTime) ? 0 : parsedTime);
+
+                const hr = extractHeartRate(nodes[i], lastHr);
+                if (hr > 0) lastHr = hr;
+                hrs.push(hr);
             }
         }
 
@@ -391,7 +547,8 @@ document.addEventListener('DOMContentLoaded', () => {
             lats,
             lons,
             speeds: calibratedSpeeds,
-            times,
+            hrs,
+            waveDirection: null,
             gear
         };
 
@@ -411,12 +568,17 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function processApexLegs(data) {
         state.fullTrack = smoothCoords(data.lats, data.lons);
-        state.fullSpeeds = [0, ...data.speeds];
+        state.fullSpeeds = [0, ...(data.speeds || [])];
+        state.fullHrs = data.hrs && data.hrs.length === state.fullTrack.length
+            ? data.hrs
+            : new Array(state.fullTrack.length).fill(0);
+
         state.longestTrack = [];
         state.fastestTrack = { speed: 0 };
         state.waveRuns = [];
         state.waveTracks = [];
         state.waveSpeeds = [];
+        state.waveHrs = [];
 
         if (state.fullTrack.length === 0) return;
 
@@ -448,16 +610,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 state.fullTrack[i][0], state.fullTrack[i][1]
             );
 
-            const spd = data.speeds[i - 1] || 0;
+            const spd = (data.speeds && data.speeds[i - 1]) || 0;
+            const hr = state.fullHrs[i] || 0;
 
             if (spd >= SPEED_THRESHOLD) {
                 if (missCount > 0 && currentRun.length > 0) {
                     for (let g = i - missCount; g < i; g++) {
-                        currentRun.push({ coord: state.fullTrack[g], speed: data.speeds[g - 1] || 0 });
+                        currentRun.push({
+                            coord: state.fullTrack[g],
+                            speed: (data.speeds && data.speeds[g - 1]) || 0,
+                            hr: state.fullHrs[g] || 0
+                        });
                     }
                 }
                 missCount = 0;
-                currentRun.push({ coord: state.fullTrack[i], speed: spd });
+                currentRun.push({ coord: state.fullTrack[i], speed: spd, hr });
             } else if (currentRun.length > 0) {
                 missCount++;
                 if (missCount > MAX_MISSES) {
@@ -469,9 +636,19 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (currentRun.length > 0) rawRuns.push(currentRun);
 
+        const targetBearing = state.waveDirection
+            ? calculateBearing(
+                state.waveDirection.start[0], state.waveDirection.start[1],
+                state.waveDirection.end[0], state.waveDirection.end[1]
+            )
+            : null;
+        const MAX_BEARING_DEVIATION = 65;
+
         let longestM = 0;
 
         rawRuns.forEach(run => {
+            if (run.length < 2) return;
+
             let rd = 0, maxS = 0;
             for (let j = 1; j < run.length; j++) {
                 rd += calculateDistance(
@@ -482,6 +659,15 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             if (rd < MIN_WAVE_METERS) return;
+
+            if (targetBearing !== null) {
+                const firstPt = run[0].coord;
+                const lastPt = run[run.length - 1].coord;
+                const runBearing = calculateBearing(firstPt[0], firstPt[1], lastPt[0], lastPt[1]);
+                if (angleDiffDeg(runBearing, targetBearing) > MAX_BEARING_DEVIATION) {
+                    return;
+                }
+            }
 
             state.waveRuns.push({ points: run, distance: rd, maxSpeed: maxS });
 
@@ -496,6 +682,7 @@ document.addEventListener('DOMContentLoaded', () => {
             run.forEach(p => {
                 state.waveTracks.push(p.coord);
                 state.waveSpeeds.push(p.speed);
+                state.waveHrs.push(p.hr || 0);
             });
         });
 
@@ -513,7 +700,11 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!data || !Array.isArray(data.lats) || data.lats.length < 2) return;
 
         stopTrackAnimation();
+        directionPickState.active = false;
+        directionPickState.firstPoint = null;
         state.currentData = data;
+        state.waveDirection = data.waveDirection || null;
+        syncDirectionUi();
 
         getEl('flightTime').textContent = `${data.flightTime} min`;
         getEl('motorTime').textContent = `${data.motorTime} min`;
@@ -549,6 +740,37 @@ document.addEventListener('DOMContentLoaded', () => {
             maxZoom: 19
         }).addTo(state.map);
 
+        state.map.on('click', (e) => {
+            if (!directionPickState.active) return;
+            const pt = [Number(e.latlng.lat.toFixed(5)), Number(e.latlng.lng.toFixed(5))];
+
+            if (!directionPickState.firstPoint) {
+                directionPickState.firstPoint = pt;
+                directionPickState.tempMarker = L.circleMarker(pt, {
+                    radius: 7,
+                    color: '#ffffff',
+                    fillColor: '#7c3aed',
+                    fillOpacity: 1,
+                    weight: 2
+                }).addTo(state.map);
+                syncDirectionUi();
+            } else {
+                state.waveDirection = {
+                    start: directionPickState.firstPoint,
+                    end: pt
+                };
+                directionPickState.active = false;
+                directionPickState.firstPoint = null;
+                directionPickState.tempMarker = null;
+                persistCurrentSession();
+                syncDirectionUi();
+                if (state.currentData) {
+                    processApexLegs(state.currentData);
+                    renderMap();
+                }
+            }
+        });
+
         const showOnlyWaves = getEl('toggleWaveOnly')?.checked;
 
         if (!showOnlyWaves) {
@@ -583,6 +805,8 @@ document.addEventListener('DOMContentLoaded', () => {
             }).addTo(state.map);
         }
 
+        drawWaveDirectionOverlay();
+
         const boundsTrack = (showOnlyWaves && state.waveTracks.length > 1)
             ? state.waveTracks
             : state.fullTrack;
@@ -596,13 +820,68 @@ document.addEventListener('DOMContentLoaded', () => {
         }, 100);
     }
 
+    // --- ARCADE SPEEDOMETER + HEART RATE HUD UPDATER ---
+    function updateArcadeHud(speedKmh, hrBpm) {
+        const speedValEl = getEl('replaySpeedVal');
+        const hrValEl = getEl('replayHrVal');
+        const arcEl = getEl('speedArcFill');
+        const needleEl = getEl('speedNeedle');
+        const segments = document.querySelectorAll('#hrSegments .hr-seg');
+
+        const safeSpeed = Math.max(0, Number(speedKmh) || 0);
+        const maxScaleSpeed = Math.max(30, parseFloat(state.currentData?.maxSpeed) || 32);
+        const speedRatio = Math.min(1, safeSpeed / maxScaleSpeed);
+
+        if (speedValEl) {
+            speedValEl.textContent = `${safeSpeed.toFixed(1)} km/h`;
+        }
+
+        if (arcEl) {
+            const offset = 126 * (1 - speedRatio);
+            arcEl.style.strokeDashoffset = String(offset);
+            arcEl.style.stroke = safeSpeed >= 16.5 ? '#f59e0b' : '#38bdf8';
+        }
+
+        if (needleEl) {
+            const angleDeg = -90 + speedRatio * 180;
+            const rad = (angleDeg - 90) * Math.PI / 180;
+            const x2 = 50 + 28 * Math.cos(rad);
+            const y2 = 52 + 28 * Math.sin(rad);
+            needleEl.setAttribute('x2', x2.toFixed(1));
+            needleEl.setAttribute('y2', y2.toFixed(1));
+        }
+
+        const safeHr = Math.max(0, Math.round(Number(hrBpm) || 0));
+        if (hrValEl) {
+            hrValEl.textContent = safeHr > 0 ? `${safeHr} BPM` : '-- BPM';
+        }
+
+        let activeCount = 0;
+        let zoneClass = 'active-low';
+        if (safeHr > 0) {
+            const normHr = Math.max(0.15, Math.min(1, (safeHr - 85) / 100));
+            activeCount = Math.max(1, Math.min(5, Math.ceil(normHr * 5)));
+            if (safeHr >= 168) zoneClass = 'active-max';
+            else if (safeHr >= 148) zoneClass = 'active-high';
+            else if (safeHr >= 122) zoneClass = 'active-mid';
+            else zoneClass = 'active-low';
+        }
+
+        segments.forEach((seg, idx) => {
+            seg.className = 'hr-seg';
+            if (idx < activeCount) {
+                seg.classList.add(zoneClass);
+            }
+        });
+    }
+
     // --- SPEED-SCALED TRACK REPLAY ANIMATION ---
     function getReplayDataset() {
         const showOnlyWaves = getEl('toggleWaveOnly')?.checked;
         if (showOnlyWaves && state.waveTracks.length > 1) {
-            return { coords: state.waveTracks, speeds: state.waveSpeeds };
+            return { coords: state.waveTracks, speeds: state.waveSpeeds, hrs: state.waveHrs };
         }
-        return { coords: state.fullTrack, speeds: state.fullSpeeds };
+        return { coords: state.fullTrack, speeds: state.fullSpeeds, hrs: state.fullHrs };
     }
 
     function stopTrackAnimation() {
@@ -622,20 +901,21 @@ document.addEventListener('DOMContentLoaded', () => {
             btn.textContent = '▶ Replay Track';
             btn.classList.remove('replay-active');
         }
-        const hud = getEl('replayHud');
+        const hud = getEl('arcadeHud');
         if (hud) hud.style.display = 'none';
     }
 
     function runReplayLoop() {
         const btn = getEl('replayBtn');
-        const hud = getEl('replayHud');
-        const speedValEl = getEl('replaySpeedVal');
+        const hud = getEl('arcadeHud');
 
         if (btn) {
             btn.textContent = '⏸ Pause Replay';
             btn.classList.add('replay-active');
         }
         if (hud) hud.style.display = 'block';
+
+        updateArcadeHud(replayState.speeds[replayState.index] || 0, replayState.hrs[replayState.index] || 0);
 
         let lastStepTime = performance.now();
 
@@ -659,10 +939,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     replayState.marker.setLatLng(pt);
                 }
 
-                if (speedValEl) {
-                    const liveSpd = replayState.speeds[replayState.index] || 0;
-                    speedValEl.textContent = `${liveSpd.toFixed(1)} km/h`;
-                }
+                updateArcadeHud(
+                    replayState.speeds[replayState.index] || 0,
+                    replayState.hrs[replayState.index] || 0
+                );
             }
 
             replayState.frameId = requestAnimationFrame(tick);
@@ -675,11 +955,16 @@ document.addEventListener('DOMContentLoaded', () => {
         const dataset = getReplayDataset();
         if (!state.map || dataset.coords.length < 2) return;
 
+        directionPickState.active = false;
+        directionPickState.firstPoint = null;
+        syncDirectionUi();
+
         if (replayState.marker && state.map) state.map.removeLayer(replayState.marker);
         if (replayState.trail && state.map) state.map.removeLayer(replayState.trail);
 
         replayState.coords = dataset.coords;
         replayState.speeds = dataset.speeds;
+        replayState.hrs = dataset.hrs || [];
         replayState.index = 0;
         replayState.playing = true;
 
