@@ -553,6 +553,18 @@
             <input type="file" id="fileInput" accept=".tcx,.gpx,.TCX,.GPX" style="display:none">
         </div>
 
+        <div id="stravaPanel" class="saved-panel" style="display: none;">
+            <label for="stravaActivitiesSelect">Strava Sessions</label>
+            <select id="stravaActivitiesSelect">
+                <option value="">-- Loading recent activities... --</option>
+            </select>
+            <label style="font-size: 0.78rem; font-weight: 500; display: flex; align-items: center; gap: 4px; cursor: pointer;">
+                <input type="checkbox" id="stravaShowAllToggle"> Show all types
+            </label>
+            <button id="importStravaBtn" class="action-btn" type="button">Import Selected</button>
+            <button id="disconnectStravaBtn" class="action-btn secondary-btn" type="button">Disconnect</button>
+        </div>
+
         <div class="saved-panel">
             <label for="savedSessions">Saved Sessions</label>
             <select id="savedSessions">
