@@ -460,27 +460,25 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // --- CORE PARSER (GPS + Speed + Heart Rate) ---
     function extractHeartRate(node, fallbackHr) {
-    // 1. Check any XML namespace for <hr> (covers gpxtpx:hr, ns3:hr, tp1:hr, etc.)
-    const hrNodes = node.getElementsByTagNameNS('*', 'hr');
-    if (hrNodes && hrNodes.length > 0) {
-        const bpm = parseInt(hrNodes[0].textContent?.trim() || '', 10);
-        if (!Number.isNaN(bpm) && bpm > 25 && bpm < 240) {
-            return bpm;
+        const hrNodes = node.getElementsByTagNameNS('*', 'hr');
+        if (hrNodes && hrNodes.length > 0) {
+            const bpm = parseInt(hrNodes[0].textContent?.trim() || '', 10);
+            if (!Number.isNaN(bpm) && bpm > 25 && bpm < 240) {
+                return bpm;
+            }
         }
-    }
 
-    // 2. Check TCX <HeartRateBpm><Value>
-    const tcxHrNodes = node.getElementsByTagNameNS('*', 'HeartRateBpm');
-    if (tcxHrNodes && tcxHrNodes.length > 0) {
-        const valNode = tcxHrNodes[0].getElementsByTagNameNS('*', 'Value')[0];
-        const bpm = parseInt(valNode?.textContent?.trim() || '', 10);
-        if (!Number.isNaN(bpm) && bpm > 25 && bpm < 240) {
-            return bpm;
+        const tcxHrNodes = node.getElementsByTagNameNS('*', 'HeartRateBpm');
+        if (tcxHrNodes && tcxHrNodes.length > 0) {
+            const valNode = tcxHrNodes[0].getElementsByTagNameNS('*', 'Value')[0];
+            const bpm = parseInt(valNode?.textContent?.trim() || '', 10);
+            if (!Number.isNaN(bpm) && bpm > 25 && bpm < 240) {
+                return bpm;
+            }
         }
-    }
 
-    return fallbackHr || 0;
-}
+        return fallbackHr || 0;
+    }
 
     function parseGPX(xmlString, fileName, gear) {
         const parser = new DOMParser();
@@ -1102,157 +1100,4 @@ document.addEventListener('DOMContentLoaded', () => {
         const imageContainer = getEl('imageContainer');
         imageContainer.innerHTML = '';
         const img = new Image();
-        img.src = canvas.toDataURL('image/png');
-        img.style.width = '100%';
-        img.style.borderRadius = '12px';
-        imageContainer.appendChild(img);
-        getEl('shareModal').style.display = 'flex';
-    });
-
-    function calculateDistance(lat1, lon1, lat2, lon2) {
-        const R = 6371000;
-        const φ1 = lat1 * Math.PI / 180, φ2 = lat2 * Math.PI / 180;
-        const Δφ = (lat2 - lat1) * Math.PI / 180, Δλ = (lon2 - lon1) * Math.PI / 180;
-        const a = Math.sin(Δφ / 2) ** 2 + Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) ** 2;
-        return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    }
-
-    function populateSavedSessions() {
-        const sel = getEl('savedSessions');
-        if (!sel) return;
-        sel.innerHTML = '<option value="">-- Saved Sessions --</option>';
-        Object.keys(localStorage)
-            .filter(k => k.startsWith('Swellpath_'))
-            .sort()
-            .reverse()
-            .forEach(k => {
-                try {
-                    const rawData = JSON.parse(localStorage.getItem(k));
-                    if (!rawData) return;
-                    const opt = document.createElement('option');
-                    opt.value = k;
-                    opt.textContent = `${rawData.displayName || k.replace('Swellpath_', '')} (${rawData.dateStr || ''})`;
-                    sel.appendChild(opt);
-                } catch (e) {
-                    console.warn('Skipping corrupt session entry:', k);
-                }
-            });
-    }
-});
-// === STRAVA OAUTH & API INTEGRATION ===
-const STRAVA_CLIENT_ID = '317156';
-const STRAVA_PROXY_URL = 'https://swellpath-strava-auth.mikestamper2017.workers.dev';
-const STRAVA_REDIRECT_URI = 'https://mikestamper2017-design.github.io/foildrive-tracker/';
-
-// 1. Trigger OAuth login (attach to your "Connect with Strava" button)
-function connectWithStrava() {
-  const scope = 'read,activity:read_all';
-  const authUrl =
-    `https://www.strava.com/oauth/authorize?client_id=${STRAVA_CLIENT_ID}` +
-    `&response_type=code&redirect_uri=${encodeURIComponent(STRAVA_REDIRECT_URI)}` +
-    `&approval_prompt=auto&scope=${scope}`;
-  window.location.href = authUrl;
-}
-
-// 2. Exchange the ?code=... from Strava via your Cloudflare Worker
-async function handleStravaCallback() {
-  const params = new URLSearchParams(window.location.search);
-  const code = params.get('code');
-  if (!code) return null;
-
-  // Clean the URL so refreshing doesn't reuse a spent code
-  window.history.replaceState({}, document.title, window.location.pathname);
-
-  const res = await fetch(STRAVA_PROXY_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ code, grant_type: 'authorization_code' }),
-  });
-
-  if (!res.ok) {
-    console.error('Strava token exchange failed:', await res.text());
-    return null;
-  }
-
-  const data = await res.json();
-  saveStravaTokens(data);
-  return data;
-}
-
-// Save tokens in localStorage
-function saveStravaTokens(data) {
-  if (!data?.access_token) return;
-  localStorage.setItem('strava_access_token', data.access_token);
-  localStorage.setItem('strava_refresh_token', data.refresh_token);
-  localStorage.setItem('strava_expires_at', String(data.expires_at));
-  if (data.athlete?.firstname) {
-    localStorage.setItem('strava_athlete_name', data.athlete.firstname);
-  }
-}
-
-// 3. Get a valid token (auto-refreshes if expired)
-async function getValidStravaToken() {
-  const accessToken = localStorage.getItem('strava_access_token');
-  const refreshToken = localStorage.getItem('strava_refresh_token');
-  const expiresAt = Number(localStorage.getItem('strava_expires_at') || 0);
-
-  if (!refreshToken) return null;
-  if (accessToken && Date.now() / 1000 < expiresAt - 60) {
-    return accessToken;
-  }
-
-  const res = await fetch(STRAVA_PROXY_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ refresh_token: refreshToken, grant_type: 'refresh_token' }),
-  });
-
-  if (!res.ok) return null;
-  const data = await res.json();
-  saveStravaTokens(data);
-  return data.access_token;
-}
-
-// 4. Fetch recent activities (respecting Strava's 7-day caching rule if stored)
-async function fetchRecentStravaActivities(perPage = 10) {
-  const token = await getValidStravaToken();
-  if (!token) return [];
-
-  const res = await fetch(
-    `https://www.strava.com/api/v3/athlete/activities?per_page=${perPage}`,
-    { headers: { Authorization: `Bearer ${token}` } }
-  );
-  if (!res.ok) return [];
-  return res.json();
-}
-
-// 5. Disconnect helper
-function disconnectStrava() {
-  localStorage.removeItem('strava_access_token');
-  localStorage.removeItem('strava_refresh_token');
-  localStorage.removeItem('strava_expires_at');
-  localStorage.removeItem('strava_athlete_name');
-  updateStravaUI();
-}
-
-// Update button label based on connection status
-function updateStravaUI() {
-  const btn = document.getElementById('strava-connect-btn');
-  if (!btn) return;
-  const isConnected = !!localStorage.getItem('strava_refresh_token');
-  const name = localStorage.getItem('strava_athlete_name');
-  btn.textContent = isConnected
-    ? `Strava Connected${name ? ` (${name})` : ''}`
-    : 'Connect with Strava';
-}
-
-// Run automatically when SwellPath loads
-window.addEventListener('DOMContentLoaded', async () => {
-  await handleStravaCallback();
-  updateStravaUI();
-
-  if (localStorage.getItem('strava_refresh_token')) {
-    const activities = await fetchRecentStravaActivities();
-    console.log('Strava activities:', activities);
-  }
-});
+        img.src = canvas.toDataURL('image/
