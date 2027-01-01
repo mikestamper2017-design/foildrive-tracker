@@ -51,6 +51,7 @@
             padding: 16px 24px;
             display: flex;
             align-items: center;
+            flex-wrap: wrap;
             gap: 12px;
             box-shadow: var(--shadow-subtle);
         }
@@ -514,6 +515,9 @@
             <div class="logo">Swellpath</div>
             <div class="subtitle">Precision Hydrofoil Telemetry</div>
         </div>
+        <button id="strava-connect-btn" class="action-btn" type="button" onclick="connectWithStrava()" style="margin-left: auto;">
+            Connect with Strava
+        </button>
     </header>
 
     <main class="container">
@@ -536,124 +540,4 @@
                 </div>
                 <div class="instructions-step">
                     <strong>3. Aim Swell & Replay</strong>
-                    <span>Set your wave direction arrow, replay speed + heart rate, and share session links.</span>
-                </div>
-            </div>
-        </div>
-
-        <div id="dropZone" class="drop-zone">
-            <div class="drop-zone-text">
-                <span class="desktop-text">Drag &amp; Drop .GPX or .TCX file here</span>
-                <span class="drop-hint">or tap to select from device files</span>
-            </div>
-            <input type="file" id="fileInput" accept=".tcx,.gpx,.TCX,.GPX" style="display:none">
-        </div>
-
-        <div class="saved-panel">
-            <label for="savedSessions">Saved Sessions</label>
-            <select id="savedSessions">
-                <option value="">-- No sessions saved --</option>
-            </select>
-            <button id="loadSessionBtn" class="action-btn" type="button">Load Selected</button>
-        </div>
-
-        <div id="dashboard" class="dashboard dashboard-hidden">
-            <div class="metric-card"><span class="label">Total Session</span><span id="sessionTime" class="value">-</span></div>
-            <div class="metric-card"><span class="label">Flight Time</span><span id="flightTime" class="value">-</span></div>
-            <div class="metric-card"><span class="label">Motor Assist</span><span id="motorTime" class="value">-</span></div>
-            <div class="metric-card"><span class="label">Max Speed</span><span id="maxSpeed" class="value">-</span></div>
-            <div class="metric-card"><span class="label">Wave Count</span><span id="waveCount" class="value">-</span></div>
-            <div class="metric-card longest-wave-card"><span class="label">Longest Wave</span><span id="longestWave" class="value">-</span></div>
-            <div class="metric-card fastest-wave-card"><span class="label">Fastest Wave</span><span id="fastestWave" class="value">-</span></div>
-            <div class="metric-card"><span class="label">Total Distance</span><span id="totalDistance" class="value">-</span></div>
-        </div>
-
-        <div class="gear-panel">
-            <h4>Session Details</h4>
-            <div class="gear-form-grid">
-                <div class="gear-input-group">
-                    <label for="locationInput">Session Location</label>
-                    <input type="text" id="locationInput" placeholder="e.g., Uxbridge, ON">
-                </div>
-                <div class="gear-input-group">
-                    <label for="gearFoilDrive">Drive / Battery</label>
-                    <input type="text" id="gearFoilDrive" placeholder="e.g., Foil Drive Assist Max">
-                </div>
-                <div class="gear-input-group">
-                    <label for="gearFoil">Foil Setup</label>
-                    <input type="text" id="gearFoil" placeholder="e.g., North SF980">
-                </div>
-                <div class="gear-input-group">
-                    <label for="gearWing">Wing / Paddle</label>
-                    <input type="text" id="gearWing" placeholder="e.g., NeilPryde Fly 5.0m">
-                </div>
-            </div>
-        </div>
-
-        <div class="controls-wrapper">
-            <label class="switch-container">
-                <input type="checkbox" id="toggleWaveOnly">
-                <span class="toggle-text">Only show wave runs</span>
-            </label>
-
-            <div class="button-stack">
-                <button id="replayBtn" class="action-btn" type="button">&#9654; Replay Track</button>
-                <button id="setDirectionBtn" class="action-btn secondary-btn" type="button">&#129517; Set Wave Direction</button>
-                <button id="clearDirectionBtn" class="action-btn secondary-btn" type="button" style="display:none;">&#10005; Clear Direction</button>
-                <button id="copyLinkBtn" class="action-btn share-link-btn" type="button">&#128279; Copy Interactive Link</button>
-                <button id="shareBtn" class="action-btn" type="button">Generate Session Badge</button>
-            </div>
-        </div>
-
-        <div id="directionPrompt" class="direction-prompt">
-            Tap <strong>Point 1</strong> (wave start) on the map, then tap <strong>Point 2</strong> (direction waves ride).
-        </div>
-
-        <div class="map-wrapper">
-            <div id="arcadeHud" class="arcade-hud">
-                <div class="hud-speed-row">
-                    <div class="hud-gauge-wrap">
-                        <svg viewBox="0 0 100 60" width="100%" height="100%">
-                            <path d="M 10 52 A 40 40 0 0 1 90 52" fill="none" stroke="rgba(148,163,184,0.25)" stroke-width="9" stroke-linecap="round" />
-                            <path id="speedArcFill" d="M 10 52 A 40 40 0 0 1 90 52" fill="none" stroke="#38bdf8" stroke-width="9" stroke-linecap="round" stroke-dasharray="126" stroke-dashoffset="126" />
-                            <line id="speedNeedle" x1="50" y1="52" x2="22" y2="30" stroke="#f8fafc" stroke-width="3" stroke-linecap="round" />
-                            <circle cx="50" cy="52" r="4.5" fill="#f59e0b" />
-                        </svg>
-                    </div>
-                    <div class="hud-speed-meta">
-                        <span class="hud-mini-label">Speed</span>
-                        <span id="replaySpeedVal" class="hud-speed-value">0.0 km/h</span>
-                    </div>
-                </div>
-                <div class="hud-hr-section">
-                    <div class="hud-hr-header">
-                        <span class="hud-mini-label">Heart Rate</span>
-                        <span id="replayHrVal" class="hud-hr-value">-- BPM</span>
-                    </div>
-                    <div class="hr-segments" id="hrSegments">
-                        <div class="hr-seg"></div>
-                        <div class="hr-seg"></div>
-                        <div class="hr-seg"></div>
-                        <div class="hr-seg"></div>
-                        <div class="hr-seg"></div>
-                    </div>
-                </div>
-            </div>
-            <div id="mapContainer" class="map-container"></div>
-        </div>
-    </main>
-
-    <div id="shareModal" class="share-modal-overlay">
-        <div class="share-modal-card">
-            <h3>Your Session Badge</h3>
-            <p>Long-press or right-click the image below to save.</p>
-            <div id="imageContainer" style="margin-bottom: 20px;"></div>
-            <button id="closeShareModal" class="action-btn" type="button">Close</button>
-        </div>
-    </div>
-
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js"></script>
-    <script src="app.js"></script>
-</body>
-</html>
+                    <span>Set your wave
