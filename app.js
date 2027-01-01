@@ -1143,7 +1143,20 @@ const STRAVA_CLIENT_ID = '317156';
 const STRAVA_PROXY_URL = 'https://swellpath-strava-auth.mikestamper2017.workers.dev';
 const STRAVA_REDIRECT_URI = 'https://mikestamper2017-design.github.io/foildrive-tracker/';
 
-// 1. Trigger OAuth login (attach to your "Connect with Strava" button)
+const WATER_SPORT_TYPES = new Set([
+    'Surfing',
+    'StandUpPaddling',
+    'Windsurf',
+    'Kitesurf',
+    'Kayaking',
+    'Canoeing',
+    'Rowing',
+    'Sail'
+]);
+
+let cachedStravaActivities = [];
+
+// 1. Trigger OAuth login
 function connectWithStrava() {
     const scope = 'read,activity:read_all';
     const authUrl =
@@ -1153,13 +1166,12 @@ function connectWithStrava() {
     window.location.href = authUrl;
 }
 
-// 2. Exchange the ?code=... from Strava via your Cloudflare Worker
+// 2. Exchange the ?code=... from Strava via Cloudflare Worker
 async function handleStravaCallback() {
     const params = new URLSearchParams(window.location.search);
     const code = params.get('code');
     if (!code) return null;
 
-    // Clean the URL so refreshing doesn't reuse a spent code
     window.history.replaceState({}, document.title, window.location.pathname);
 
     const res = await fetch(STRAVA_PROXY_URL, {
@@ -1178,7 +1190,6 @@ async function handleStravaCallback() {
     return data;
 }
 
-// Save tokens in localStorage
 function saveStravaTokens(data) {
     if (!data?.access_token) return;
     localStorage.setItem('strava_access_token', data.access_token);
@@ -1212,8 +1223,8 @@ async function getValidStravaToken() {
     return data.access_token;
 }
 
-// 4. Fetch recent activities (respecting Strava's 7-day caching rule if stored)
-async function fetchRecentStravaActivities(perPage = 10) {
+// 4. Fetch recent activities list
+async function fetchRecentStravaActivities(perPage = 30) {
     const token = await getValidStravaToken();
     if (!token) return [];
 
@@ -1225,7 +1236,123 @@ async function fetchRecentStravaActivities(perPage = 10) {
     return res.json();
 }
 
-// 5. Disconnect helper
+// 5. Fetch full GPS/speed/HR stream for a single Strava activity
+async function importStravaActivity(activityId, activityName, startDateIso) {
+    const token = await getValidStravaToken();
+    if (!token) return;
+
+    const btn = document.getElementById('importStravaBtn');
+    const originalText = btn ? btn.textContent : 'Import Selected';
+    if (btn) {
+        btn.disabled = true;
+        btn.textContent = 'Importing...';
+    }
+
+    try {
+        const res = await fetch(
+            `https://www.strava.com/api/v3/activities/${activityId}/streams?keys=latlng,time,heartrate&key_by_type=true`,
+            { headers: { Authorization: `Bearer ${token}` } }
+        );
+
+        if (!res.ok) {
+            throw new Error(`Strava stream fetch failed (${res.status}).`);
+        }
+
+        const streams = await res.json();
+        const latlngs = streams.latlng?.data || [];
+        const timeOffsets = streams.time?.data || [];
+        const hrStream = streams.heartrate?.data || [];
+
+        if (latlngs.length < 2) {
+            alert('This Strava activity does not have GPS coordinates to map.');
+            return;
+        }
+
+        const lats = latlngs.map(p => Number(p[0].toFixed(5)));
+        const lons = latlngs.map(p => Number(p[1].toFixed(5)));
+        const hrs = latlngs.map((_, i) => hrStream[i] || 0);
+
+        const calcDist = (lat1, lon1, lat2, lon2) => {
+            const R = 6371000;
+            const φ1 = lat1 * Math.PI / 180, φ2 = lat2 * Math.PI / 180;
+            const Δφ = (lat2 - lat1) * Math.PI / 180, Δλ = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.sin(Δφ / 2) ** 2 + Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) ** 2;
+            return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+        };
+
+        const rawSpeeds = [];
+        for (let i = 1; i < lats.length; i++) {
+            const d = calcDist(lats[i - 1], lons[i - 1], lats[i], lons[i]);
+            const dt = (timeOffsets[i] ?? i) - (timeOffsets[i - 1] ?? (i - 1));
+            rawSpeeds.push(dt > 0 ? (d / dt) * 3.6 : 0);
+        }
+
+        const speeds = [];
+        let motorSec = 0, flightSec = 0;
+        for (let i = 0; i < rawSpeeds.length; i++) {
+            const win = rawSpeeds.slice(Math.max(0, i - 2), i + 3).filter(n => !Number.isNaN(n));
+            const median = win.length ? [...win].sort((a, b) => a - b)[Math.floor(win.length / 2)] : 0;
+            const finalSpeed = median * 0.92;
+            speeds.push(Number(finalSpeed.toFixed(1)));
+
+            const dt = (timeOffsets[i + 1] ?? (i + 1)) - (timeOffsets[i] ?? i);
+            if (dt > 0 && dt < 30) {
+                if (finalSpeed > 2.0) motorSec += dt;
+                if (finalSpeed >= 16.5) flightSec += dt;
+            }
+        }
+
+        const totalSec = timeOffsets.length ? timeOffsets[timeOffsets.length - 1] : 0;
+        const sessionDate = startDateIso ? new Date(startDateIso) : new Date();
+        const maxSpd = speeds.length ? Math.max(...speeds).toFixed(1) : '0.0';
+
+        const sessionData = {
+            displayName: `[Strava] ${activityName}`,
+            dateStr: sessionDate.toLocaleDateString('en-CA', { month: 'short', day: 'numeric' }),
+            flightTime: Math.round(flightSec / 60),
+            motorTime: Math.round(motorSec / 60),
+            totalSessionTime: Math.round(totalSec / 60),
+            maxSpeed: maxSpd,
+            lats,
+            lons,
+            speeds,
+            hrs,
+            waveDirection: null,
+            gear: {
+                location: document.getElementById('locationInput')?.value || '',
+                drive: document.getElementById('gearFoilDrive')?.value || '',
+                foil: document.getElementById('gearFoil')?.value || '',
+                wing: document.getElementById('gearWing')?.value || ''
+            }
+        };
+
+        const key = `Swellpath_Strava_${activityId}`;
+        localStorage.setItem(key, JSON.stringify(sessionData));
+
+        const savedSel = document.getElementById('savedSessions');
+        if (savedSel) {
+            let opt = Array.from(savedSel.options).find(o => o.value === key);
+            if (!opt) {
+                opt = document.createElement('option');
+                opt.value = key;
+                opt.textContent = `${sessionData.displayName} (${sessionData.dateStr})`;
+                savedSel.appendChild(opt);
+            }
+            savedSel.value = key;
+            document.getElementById('loadSessionBtn')?.click();
+        }
+    } catch (err) {
+        console.error(err);
+        alert(`Could not import Strava activity: ${err.message}`);
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.textContent = originalText;
+        }
+    }
+}
+
+// 6. Disconnect helper
 function disconnectStrava() {
     localStorage.removeItem('strava_access_token');
     localStorage.removeItem('strava_refresh_token');
@@ -1234,15 +1361,60 @@ function disconnectStrava() {
     updateStravaUI();
 }
 
-// Update button label based on connection status
+// 7. Sync button + Strava Sessions dropdown UI
 function updateStravaUI() {
     const btn = document.getElementById('strava-connect-btn');
-    if (!btn) return;
+    const panel = document.getElementById('stravaPanel');
     const isConnected = !!localStorage.getItem('strava_refresh_token');
     const name = localStorage.getItem('strava_athlete_name');
-    btn.textContent = isConnected
-        ? `Strava Connected${name ? ` (${name})` : ''}`
-        : 'Connect with Strava';
+
+    if (btn) {
+        btn.textContent = isConnected
+            ? `Strava Connected${name ? ` (${name})` : ''}`
+            : 'Connect with Strava';
+    }
+    if (panel) {
+        panel.style.display = isConnected ? 'flex' : 'none';
+    }
+}
+
+function renderStravaDropdown() {
+    const sel = document.getElementById('stravaActivitiesSelect');
+    const showAll = document.getElementById('stravaShowAllToggle')?.checked;
+    if (!sel) return;
+
+    const filtered = showAll
+        ? cachedStravaActivities
+        : cachedStravaActivities.filter(act =>
+            WATER_SPORT_TYPES.has(act.sport_type || act.type) ||
+            /foil|surf|wing|sup/i.test(act.name || '')
+        );
+
+    if (!filtered.length) {
+        sel.innerHTML = `<option value="">-- ${showAll ? 'No activities found' : 'No surf/water sessions found (check "Show all types")'} --</option>`;
+        return;
+    }
+
+    sel.innerHTML = '';
+    filtered.forEach(act => {
+        const dateStr = new Date(act.start_date_local || act.start_date).toLocaleDateString('en-CA', {
+            month: 'short',
+            day: 'numeric'
+        });
+        const distKm = ((act.distance || 0) / 1000).toFixed(1);
+        const typeLabel = act.sport_type || act.type || 'Activity';
+        const opt = document.createElement('option');
+        opt.value = act.id;
+        opt.dataset.name = act.name || 'Strava Session';
+        opt.dataset.date = act.start_date_local || act.start_date;
+        opt.textContent = `${dateStr} • [${typeLabel}] ${act.name} (${distKm} km)`;
+        sel.appendChild(opt);
+    });
+}
+
+async function populateStravaDropdown() {
+    cachedStravaActivities = await fetchRecentStravaActivities(30);
+    renderStravaDropdown();
 }
 
 // Run automatically when SwellPath loads
@@ -1250,8 +1422,16 @@ window.addEventListener('DOMContentLoaded', async () => {
     await handleStravaCallback();
     updateStravaUI();
 
+    document.getElementById('disconnectStravaBtn')?.addEventListener('click', disconnectStrava);
+    document.getElementById('stravaShowAllToggle')?.addEventListener('change', renderStravaDropdown);
+    document.getElementById('importStravaBtn')?.addEventListener('click', () => {
+        const sel = document.getElementById('stravaActivitiesSelect');
+        const opt = sel?.selectedOptions?.[0];
+        if (!opt || !opt.value) return;
+        importStravaActivity(opt.value, opt.dataset.name, opt.dataset.date);
+    });
+
     if (localStorage.getItem('strava_refresh_token')) {
-        const activities = await fetchRecentStravaActivities();
-        console.log('Strava activities:', activities);
+        await populateStravaDropdown();
     }
 });
